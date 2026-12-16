@@ -30,21 +30,21 @@ jobs:
           log-accepted-android-sdk-licenses: false
       - name: Install Android SDK
         run: sdkmanager 'platforms;android-36' 'build-tools;35.0.0'
-      - name: Build APK
+      - name: Build Release APK
         env:
           TAG_NAME: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
         run: |
           VERSION="${TAG_NAME#v}"
           export HGTV_VERSION_NAME="$VERSION"
           export HGTV_VERSION_CODE="${HGTV_VERSION_CODE:-200}"
-          bash tools/build-miniact.sh --no-daemon --console=plain
-          cp android/app/build/outputs/apk/debug/app-debug.apk "miniact-${TAG_NAME}-debug.apk"
+          bash android/gradlew -p android :app:assembleRelease -Pkotlin.compiler.execution.strategy=in-process --max-workers=1 --no-daemon --console=plain
+          cp android/app/build/outputs/apk/release/app-release.apk "miniact-${TAG_NAME}-release.apk"
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG_NAME: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
         run: |
-          APK_FILE="miniact-${TAG_NAME}-debug.apk"
+          APK_FILE="miniact-${TAG_NAME}-release.apk"
           if gh release view "$TAG_NAME" >/dev/null 2>&1; then
             gh release upload "$TAG_NAME" "$APK_FILE" --clobber
           else
