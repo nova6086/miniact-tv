@@ -2576,18 +2576,67 @@ class ContentRepository(
     fun detail(id: String,cached: Boolean=false): Detail {
         require(id.matches(Regex("[0-9]{1,30}")))
         if(cached) DetailCache.load(id)?.let { return it }
+        val detail = try {
+            fetchVideoDetail(id, multi = false)
+        } catch(e: IOException) {
+            if(isInterruption(e) || e.message == "请求已取消") throw e
+            try {
+                fetchVideoDetail(id, multi = true)
+            } catch(e2: IOException) {
+                if(isInterruption(e2) || e2.message == "请求已取消") throw e2
+                fetchDirectoryDetail(id) ?: throw e
+            }
+        }
+        DetailCache.save(detail)
+        return detail
+    }
+
+    private fun parseDetailCode(root: JSONObject): Int = when {
+        root.has("code") -> root.optInt("code", -1)
+        root.has("Code") -> root.optInt("Code", -1)
+        root.optString("message").equals("SUCCESS", ignoreCase = true) -> 0
+        else -> -1
+    }
+
+    private fun fetchVideoDetail(id: String, multi: Boolean): Detail {
         val values=appValues()
         values["series_id"]=id
-        val signed=signer.sign("https://$VIDEO_HOST/novel/player/video_detail/v1/",values,JSONObject().toString().toByteArray())
+        val path = if(multi) "/novel/player/multi_video_detail/v1" else "/novel/player/video_detail/v1/"
+        val bodyBytes = if(multi) {
+            val biz = JSONObject()
+                .put("detail_page_version", 0)
+                .put("disable_digg_stat", false)
+                .put("image_shrink_datas_str", "W3siaW1hZ2VfdHlwZSI6MywiaW1hZ2Vfd2lkdGgiOjkwMCwic2hyaW5rX3R5cGUiOjN9LHsiaW1hZ2VfdHlwZSI6NCwiaW1hZ2Vfd2lkdGgiOjU0LCJzaHJpbmtfdHlwZSI6NH1d")
+                .put("need_all_video_definition", false)
+                .put("need_mp4_align", false)
+                .put("screen_width_px", "900")
+                .put("source", 7)
+                .put("use_os_player", false)
+                .put("use_server_dns", false)
+            JSONObject()
+                .put("biz_param", biz)
+                .put("dr_scene", "preload")
+                .put("series_id", id)
+                .toString()
+                .toByteArray()
+        } else {
+            JSONObject().toString().toByteArray()
+        }
+        val signed=signer.sign("https://$VIDEO_HOST$path",values,bodyBytes)
         val raw=text(signed.url,signed.withSession())
         // 网关在业务处理前挡掉请求时是 200 + 0 字节（设备没注册也会这样）：先判空再解析。
         if(raw.isBlank()) throw IOException("剧集详情暂不可用（稍后再试）")
         val root=JSONObject(raw)
-        if(root.optInt("code",-1)!=0) throw IOException("剧集详情暂不可用（${root.optInt("code")}）")
-        val o=root.optJSONObject("data")?.optJSONObject("video_data") ?: throw IOException("剧集详情结构已变化")
-        // 未上架的剧（预告 / 预约中）**也是正常响应**：`code 0`、封面简介齐全，
-        // 只是 `episode_cnt=0`、`video_list=[]`。早先这里把空分集当异常抛，
-        // 用户点开「谁让这个文盲修仙的第六季」就只看到一页错误——现在按预告详情返回。
+        val code=parseDetailCode(root)
+        if(code==101000) {
+            noteDeviceRejected()
+            throw DeviceNotRegisteredException("剧集详情暂不可用（101000）")
+        }
+        if(code!=0) throw IOException("剧集详情暂不可用（${code}）")
+        val dataObj=root.optJSONObject("data") ?: throw IOException("剧集详情结构已变化")
+        val o=dataObj.optJSONObject("video_data")
+            ?: dataObj.optJSONObject(id)?.optJSONObject("video_data")
+            ?: throw IOException("剧集详情结构已变化")
         val rows=o.optJSONArray("video_list")
         val episodes=rows?.objects()
             ?.sortedBy { it.optInt("vid_index",0) }
@@ -2596,13 +2645,9 @@ class ContentRepository(
             ?.distinct()
             .orEmpty()
         val count=o.optInt("episode_cnt",episodes.size)
-        // 有分集却解析不出合法 vid：那是真的数据异常，仍然报错（不能静默变成「预告」）。
         if(episodes.isEmpty() && count>0) throw IOException("分集数据异常")
         val upcoming=episodes.isEmpty()
-        // 题材与列表接口同源（`category_schema` 里的 `name`），最多 5 个、 ` · ` 连接。
         val tags=tagsOf(o)
-        // 预告文案：`series_sub_title_list` 里就是「预告 / 全0集 / 287.8万人已预约」这几条，
-        // 详情接口本身不带「预计N月N日上线」——那一句只有搜索 / 预约列表有，界面自己补。
         val notice=runCatching { JSONArray(o.str("series_sub_title_list")) }.getOrNull()
             ?.objects()?.mapNotNull { it.str("content") }?.firstOrNull { it.contains("预告") }
             .orEmpty().ifEmpty { if(upcoming) "尚未上线" else "" }
@@ -2610,9 +2655,41 @@ class ContentRepository(
             EpisodeLabel.normalize(o.str("episode_right_text")).ifEmpty { EpisodeLabel.of(count) },
             tags,author=authorOf(id),episodeCount=count,seasonIndex=o.optInt("season_index",0),
             upcoming=upcoming,notice=notice)
-        val detail=Detail(series,episodes,upcoming,reserved=o.optBoolean("online_subscribed",false))
-        DetailCache.save(detail)
-        return detail
+        return Detail(series,episodes,upcoming,reserved=o.optBoolean("online_subscribed",false))
+    }
+
+    private fun fetchDirectoryDetail(id: String): Detail? {
+        for (host in listOf("api5-normal-sinfonlinea.fqnovel.com", "api5-normal-sinfonlineb.fqnovel.com")) {
+            val values = appValues() + mapOf("book_id" to id, "need_version" to "true")
+            val signed = signer.sign("https://$host/reading/bookapi/directory/all_items/v/", values)
+            val raw = runCatching { text(signed.url, signed.withSession()) }.getOrNull().orEmpty()
+            if (raw.isBlank()) continue
+            val root = runCatching { JSONObject(raw) }.getOrNull() ?: continue
+            if (parseDetailCode(root) != 0) continue
+            val data = root.optJSONObject("data") ?: continue
+            val rows = data.optJSONArray("item_data_list") ?: continue
+            val episodes = rows.objects()
+                .map { it.str("item_id") }
+                .filter { it.matches(Regex("[0-9]{1,30}")) }
+                .distinct()
+            if (episodes.isEmpty()) continue
+            val first = rows.objects().firstOrNull()
+            val title = data.str("series_title").ifEmpty { first?.str("series_title").orEmpty() }
+            val cover = cleanUrl(data.str("series_cover").ifEmpty { first?.str("series_cover").orEmpty() })
+            val intro = data.str("series_intro").ifEmpty { first?.str("series_intro").orEmpty() }
+            val series = Series(
+                id,
+                title,
+                cover,
+                intro,
+                EpisodeLabel.of(episodes.size),
+                "",
+                author = authorOf(id),
+                episodeCount = episodes.size,
+            )
+            return Detail(series, episodes, upcoming = false)
+        }
+        return null
     }
     /**
      * 相关作品：App 详情页「相关作品」那一栏的内容，**一次请求拿全**（替代原先那套
@@ -3343,6 +3420,29 @@ class ContentRepository(
 
     /** 真正去取播放地址（[stream] 的缓存之外那一半）。 */
     private fun fetchStream(id: String, maxQuality: Int): StreamInfo {
+        val mobileError = try {
+            return MobilePlayback.fetchStream(
+                id = id,
+                maxQuality = maxQuality,
+                device = deviceProfile(),
+                http = http,
+                now = clock(),
+                onDeviceRejected = ::noteDeviceRejected,
+                onInvalidateModelCache = ::invalidatePlaybackModelCache,
+            )
+        } catch (e: IOException) {
+            if (isInterruption(e) || e.message == "请求已取消" || e is DeviceNotRegisteredException) throw e
+            e
+        }
+        return try {
+            legacyFetchStream(id, maxQuality)
+        } catch (legacyError: IOException) {
+            if (isInterruption(legacyError) || legacyError.message == "请求已取消" || legacyError is DeviceNotRegisteredException) throw legacyError
+            throw mobileError
+        }
+    }
+
+    private fun legacyFetchStream(id: String, maxQuality: Int): StreamInfo {
         val model=videoModel(id)
         val raw=model.opt("fallback_api")
         val fallback=when(raw) { is JSONObject -> raw.str("fallback_api"); is JSONArray -> raw.optString(0); else -> runCatching { JSONObject(raw.toString()).str("fallback_api") }.getOrDefault(raw.toString()) }
