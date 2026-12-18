@@ -240,8 +240,8 @@ internal object MobilePlayback {
 
     private fun resolveStream(model: JSONObject, maxQuality: Int, transport: OkHttpClient): StreamInfo {
         val candidates = parseCandidates(model).toMutableList()
-        val hasHevc = candidates.any { it.isHevc }
-        if (!hasHevc) {
+        val bestHevcQuality = candidates.filter { it.isHevc }.maxOfOrNull { it.quality } ?: 0
+        if (bestHevcQuality < maxQuality) {
             val fallback = extractFallback(model)
             if (fallback != null) {
                 for (codec in listOf("1", "3")) {
@@ -257,7 +257,7 @@ internal object MobilePlayback {
                         }
                     }.getOrDefault(emptyList())
                     candidates += extra.filter { row -> candidates.none { it.url == row.url } }
-                    if (extra.any { it.isHevc }) break
+                    if (extra.any { it.isHevc && it.quality >= maxQuality }) break
                 }
             }
         }

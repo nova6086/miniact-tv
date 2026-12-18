@@ -9,7 +9,7 @@ on:
       tag:
         description: 'Release tag (e.g. v2.0)'
         required: true
-        default: 'v2.0'
+        default: 'v2.0.1'
 
 permissions:
   contents: write
@@ -36,7 +36,7 @@ jobs:
         run: |
           VERSION="${TAG_NAME#v}"
           export HGTV_VERSION_NAME="$VERSION"
-          export HGTV_VERSION_CODE="${HGTV_VERSION_CODE:-200}"
+          export HGTV_VERSION_CODE="${HGTV_VERSION_CODE:-201}"
           bash android/gradlew -p android :app:assembleRelease -Pkotlin.compiler.execution.strategy=in-process --max-workers=1 --no-daemon --console=plain
           cp android/app/build/outputs/apk/release/app-release.apk "miniact-${TAG_NAME}-release.apk"
       - name: Publish GitHub Release
