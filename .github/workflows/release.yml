@@ -33,7 +33,15 @@ jobs:
       - name: Build Release APK
         env:
           TAG_NAME: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          HGTV_STORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          HGTV_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          HGTV_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
+            export HGTV_KEYSTORE="$RUNNER_TEMP/release.jks"
+          fi
           VERSION="${TAG_NAME#v}"
           export HGTV_VERSION_NAME="$VERSION"
           export HGTV_VERSION_CODE="${HGTV_VERSION_CODE:-203}"
