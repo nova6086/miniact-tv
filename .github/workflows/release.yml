@@ -9,7 +9,7 @@ on:
       tag:
         description: 'Release tag (e.g. v2.0)'
         required: true
-        default: 'v2.0.1'
+        default: 'v2.0.2'
 
 permissions:
   contents: write
@@ -36,7 +36,7 @@ jobs:
         run: |
           VERSION="${TAG_NAME#v}"
           export HGTV_VERSION_NAME="$VERSION"
-          export HGTV_VERSION_CODE="${HGTV_VERSION_CODE:-201}"
+          export HGTV_VERSION_CODE="${HGTV_VERSION_CODE:-202}"
           bash android/gradlew -p android :app:assembleRelease -Pkotlin.compiler.execution.strategy=in-process --max-workers=1 --no-daemon --console=plain
           cp android/app/build/outputs/apk/release/app-release.apk "miniact-${TAG_NAME}-release.apk"
       - name: Publish GitHub Release
@@ -50,5 +50,5 @@ jobs:
           else
             gh release create "$TAG_NAME" "$APK_FILE" \
               --title "MiniAct ${TAG_NAME}" \
-              --notes "Port Android v5 playback source and detail API fallbacks."
+              --notes $'## 更新内容\n- 首页「今日精选」调整为优先展示「热播上新」榜第一名（每日随新剧上架实时更新，无数据时兜底其他榜单）\n- 延续 Android v5 播放取流、多路详情兜底及 fallback_api 高清协商逻辑'
           fi

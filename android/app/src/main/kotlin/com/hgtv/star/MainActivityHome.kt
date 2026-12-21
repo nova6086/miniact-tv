@@ -68,7 +68,7 @@ internal fun MainActivity.renderHome(body: LinearLayout,focusNav: Boolean,focusT
     // 底部再放一个全局入口是重复的。
     // 首页没有切换芯片：焦点不在顶部入口上时直接落到第一栏第一张卡。
     val shelves=homeShelves()
-    val featured=(shelves.firstOrNull { it.key=="rank-real" && it.entries.isNotEmpty() } ?: shelves.firstOrNull { it.key.startsWith("rank-") && it.entries.isNotEmpty() })?.entries?.firstOrNull()
+    val featured=(shelves.firstOrNull { it.key=="rank-new" && it.entries.isNotEmpty() } ?: shelves.firstOrNull { it.key.startsWith("rank-") && it.entries.isNotEmpty() })?.entries?.firstOrNull()
     home.featured=featured
     home.onDiscover=if(library.navHidden(NAV_KEY_RECOMMEND)) null else ({ openRecommend() })
     home.render(shelves,catalogFocus,!focusNav,homePosition)
