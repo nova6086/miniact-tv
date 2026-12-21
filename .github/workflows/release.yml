@@ -9,7 +9,7 @@ on:
       tag:
         description: 'Release tag (e.g. v2.0)'
         required: true
-        default: 'v2.0.3'
+        default: 'v2.0.4'
 
 permissions:
   contents: write
@@ -44,7 +44,7 @@ jobs:
           fi
           VERSION="${TAG_NAME#v}"
           export HGTV_VERSION_NAME="$VERSION"
-          export HGTV_VERSION_CODE="${HGTV_VERSION_CODE:-203}"
+          export HGTV_VERSION_CODE="${HGTV_VERSION_CODE:-204}"
           bash android/gradlew -p android :app:assembleRelease -Pkotlin.compiler.execution.strategy=in-process --max-workers=1 --no-daemon --console=plain
           cp android/app/build/outputs/apk/release/app-release.apk "miniact-${TAG_NAME}-release.apk"
       - name: Publish GitHub Release
@@ -58,5 +58,5 @@ jobs:
           else
             gh release create "$TAG_NAME" "$APK_FILE" \
               --title "MiniAct ${TAG_NAME}" \
-              --notes $'## 更新内容\n- 修复后台刷新时「今日精选」被覆盖回热播真人榜的问题，统一优先展示「热播上新」第一名\n- 优化 1080P HEVC 取流：当内联或常规 fallback_api 无 1080P HEVC 时，自动剥离 encode_user_tag 与 force_fids 参数重查标准 HEVC 片源'
+              --notes $'## 更新内容\n- 使用固定正式签名证书打包，后续版本支持直接覆盖升级（保留本机收藏与观看记录）\n- 修复后台刷新时「今日精选」被覆盖回热播真人榜的问题，统一优先展示「热播上新」第一名\n- 优化 1080P HEVC 取流：自动剥离 encode_user_tag 与 force_fids 参数重查标准 HEVC 片源'
           fi
