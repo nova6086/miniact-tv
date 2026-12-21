@@ -116,7 +116,7 @@ internal class MiniActHomeFeed(
         val old=data; val fresh=next.filter { it.entries.isNotEmpty() || it.more!=null }
         val previousFeature=feature
         val previousResume=featureResume
-        val chosen=(fresh.firstOrNull { it.key=="rank-real" } ?: fresh.firstOrNull { it.key.startsWith("rank-") })?.entries?.firstOrNull()?.series
+        val chosen=(fresh.firstOrNull { it.key=="rank-new" } ?: fresh.firstOrNull { it.key.startsWith("rank-") })?.entries?.firstOrNull()?.series
         val resume=fresh.firstOrNull { it.key=="history" }?.entries?.any { it.series.id==chosen?.id && it.resume }==true
         if(chosen!=null && (chosen!=feature || resume!=featureResume)) { feature=chosen;featureResume=resume;hero=makeHero(chosen) }
         val oldShift=if(previousFeature!=null) 1 else 0

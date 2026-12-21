@@ -240,24 +240,25 @@ internal object MobilePlayback {
 
     private fun resolveStream(model: JSONObject, maxQuality: Int, transport: OkHttpClient): StreamInfo {
         val candidates = parseCandidates(model).toMutableList()
-        val bestHevcQuality = candidates.filter { it.isHevc }.maxOfOrNull { it.quality } ?: 0
+        var bestHevcQuality = candidates.filter { it.isHevc }.maxOfOrNull { it.quality } ?: 0
         if (bestHevcQuality < maxQuality) {
             val fallback = extractFallback(model)
             if (fallback != null) {
-                for (codec in listOf("1", "3")) {
-                    val url = fallback.toHttpUrl().newBuilder().setQueryParameter("codec_type", codec).build()
-                    val req = Request.Builder().url(url).header("Accept", "application/json").get().build()
-                    val extra = runCatching {
-                        RequestScope.execute(transport.newCall(req)) { response ->
-                            if (!response.isSuccessful) return@execute emptyList()
-                            val body = response.body?.string().orEmpty()
-                            val data = JSONObject(body).optJSONObject("video_info")?.optJSONObject("data")
-                                ?: return@execute emptyList()
-                            parseCandidates(data)
-                        }
-                    }.getOrDefault(emptyList())
+                val stripped = withoutVcubeTags(fallback)
+                val probeUrls = buildList {
+                    add(fallback.toHttpUrl().newBuilder().setQueryParameter("codec_type", "1").build().toString())
+                    add(fallback.toHttpUrl().newBuilder().setQueryParameter("codec_type", "3").build().toString())
+                    if (stripped != fallback) {
+                        add(stripped)
+                        add(stripped.toHttpUrl().newBuilder().setQueryParameter("codec_type", "1").build().toString())
+                        add(stripped.toHttpUrl().newBuilder().setQueryParameter("codec_type", "3").build().toString())
+                    }
+                }.distinct()
+                for (probeUrl in probeUrls) {
+                    val extra = fetchFallbackCandidates(probeUrl, transport)
                     candidates += extra.filter { row -> candidates.none { it.url == row.url } }
-                    if (extra.any { it.isHevc && it.quality >= maxQuality }) break
+                    bestHevcQuality = candidates.filter { it.isHevc }.maxOfOrNull { it.quality } ?: 0
+                    if (bestHevcQuality >= maxQuality) break
                 }
             }
         }
@@ -280,6 +281,33 @@ internal object MobilePlayback {
             actualQuality = quality,
             available = available,
         )
+    }
+
+    private fun fetchFallbackCandidates(url: String, transport: OkHttpClient): List<Candidate> {
+        val req = Request.Builder().url(url).header("Accept", "application/json").get().build()
+        return runCatching {
+            RequestScope.execute(transport.newCall(req)) { response ->
+                if (!response.isSuccessful) return@execute emptyList()
+                val body = response.body?.string().orEmpty()
+                val data = JSONObject(body).optJSONObject("video_info")?.optJSONObject("data")
+                    ?: return@execute emptyList()
+                parseCandidates(data)
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    /** 去掉 fallback_api 上强制下发 ByteVC2 的 encode_user_tag 与 force_fids 参数（不破坏签名）。 */
+    private fun withoutVcubeTags(fallback: String): String {
+        val parsed = fallback.toHttpUrlOrNull() ?: return fallback
+        val builder = parsed.newBuilder()
+        var changed = false
+        for (name in listOf("encode_user_tag", "force_fids")) {
+            if (parsed.queryParameterValues(name).isNotEmpty()) {
+                builder.removeAllQueryParameters(name)
+                changed = true
+            }
+        }
+        return if (changed) builder.build().toString() else fallback
     }
 
     private fun extractFallback(model: JSONObject): String? {
